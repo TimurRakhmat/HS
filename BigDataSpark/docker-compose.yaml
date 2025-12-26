@@ -1,0 +1,93 @@
+version: "3"
+
+services:
+  
+  postgres:
+    image: postgres:latest
+    container_name: pg-snowdrift_2
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    volumes:
+      - ./db_scripts:/docker-entrypoint-initdb.d/
+      - './postgres_data:/data'
+    networks:
+      - net
+
+  clickhouse:
+    image: yandex/clickhouse-server:latest
+    container_name: clickhouse
+    ports:
+      - "8123:8123"
+      - "9000:9000"
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+    networks:
+      - net
+
+  spark_master:
+    image: jupyter/pyspark-notebook
+    container_name: spark-master
+    hostname: spark-master
+    command: /usr/local/spark/bin/spark-class org.apache.spark.deploy.master.Master
+    environment:
+      - SPARK_MASTER_HOST=spark-master
+      - SPARK_MASTER_PORT=7077
+      - SPARK_MASTER_WEBUI_PORT=8080
+      - PYSPARK_PYTHON=python3
+      - PYSPARK_DRIVER_PYTHON=python3
+    ports:
+      - '8080:8080'
+      - '7077:7077'
+    networks:
+      - net
+
+  spark_worker:
+    image: jupyter/pyspark-notebook
+    container_name: spark-worker
+    hostname: spark-worker
+    user: root
+    command: /usr/local/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077
+    environment:
+      - SPARK_WORKER_DIR=/tmp/spark-work
+      - SPARK_WORKER_CORES=2
+      - SPARK_WORKER_MEMORY=2g
+      - SPARK_WORKER_WEBUI_PORT=8081
+    ports:
+      - '8081:8081'
+    depends_on:
+      - spark_master
+    networks:
+      - net
+      
+  jupyter:
+    image: jupyter/pyspark-notebook
+    container_name: jupyter
+    environment:
+      - SPARK_MASTER=spark-master:7077
+      - JUPYTER_ENABLE_LAB=yes
+    ports:
+      - "8890:8888"
+    volumes:
+      - ./notebooks:/home/jovyan/work
+      - ./jars:/opt/spark/jars
+    depends_on:
+      - spark_master
+      - postgres
+    networks:
+      - net
+    command: >
+      bash -c "jupyter nbconvert --to notebook --execute /home/jovyan/work/spark_create_snowflake.ipynb && jupyter notebook --port=8888 --no-browser --ip=0.0.0.0 --allow-root" && bash -c "jupyter nbconvert --to notebook --execute /home/jovyan/work/spark_make_reports.ipynb && jupyter notebook --port=8888 --no-browser --ip=0.0.0.0 --allow-root"
+      
+volumes:
+  postgres_data:
+  clickhouse_data:
+  
+networks:
+  net:
+    driver: bridge
+
+
